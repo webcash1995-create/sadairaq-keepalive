@@ -44,6 +44,10 @@ let liveRoom = false;
 const wait = ms =>
   new Promise(resolve => setTimeout(resolve, ms));
 
+// ========================================
+// URL validation
+// ========================================
+
 function isSiteUrl(value) {
   try {
     return new URL(value).origin === origin;
@@ -51,6 +55,10 @@ function isSiteUrl(value) {
     return false;
   }
 }
+
+// ========================================
+// Status management
+// ========================================
 
 function change(next, error = null) {
   if (status !== next || errorCode !== error) {
@@ -65,6 +73,10 @@ function change(next, error = null) {
     joinedAt = null;
   }
 }
+
+// ========================================
+// Container memory
+// ========================================
 
 function containerMemory() {
   const paths = [
@@ -86,6 +98,10 @@ function containerMemory() {
 
   return null;
 }
+
+// ========================================
+// Diagnostics
+// ========================================
 
 function diagnostic() {
   return {
@@ -123,6 +139,10 @@ function diagnostic() {
   };
 }
 
+// ========================================
+// HTTP server
+// ========================================
+
 app.disable("x-powered-by");
 
 app.get("/", (req, res) => {
@@ -138,6 +158,10 @@ app.get("/status-detail", (req, res) => {
 app.get("/health", (req, res) => {
   res.status(200).json({ ok: true });
 });
+
+// ========================================
+// Session verification
+// ========================================
 
 function classifySession(state) {
   if (state.challenge) {
@@ -156,7 +180,10 @@ function classifySession(state) {
     return "not_logged_in";
   }
 
-  if (String(state.userId) !== String(config.userId)) {
+  if (
+    String(state.userId) !==
+    String(config.userId)
+  ) {
     return "paused_wrong_account";
   }
 
@@ -167,12 +194,19 @@ function classifySession(state) {
     return "logged_in_waiting_room";
   }
 
-  if (String(state.roomId) !== String(config.roomId)) {
+  if (
+    String(state.roomId) !==
+    String(config.roomId)
+  ) {
     return "other_room";
   }
 
   return "in_room";
 }
+
+// ========================================
+// Inspect current webpage
+// ========================================
 
 async function inspect() {
   if (!page || page.isClosed()) {
@@ -241,6 +275,10 @@ async function inspect() {
   return classifySession(state);
 }
 
+// ========================================
+// Browser cleanup
+// ========================================
+
 async function cleanup() {
   const oldBrowser = browser;
 
@@ -251,6 +289,10 @@ async function cleanup() {
     await oldBrowser.close().catch(() => {});
   }
 }
+
+// ========================================
+// Browser startup
+// ========================================
 
 async function openBrowser() {
   change("launching_browser");
@@ -290,6 +332,8 @@ async function openBrowser() {
 
   page.setDefaultTimeout(15000);
 
+  // Reduce unnecessary resource usage.
+
   await page.route("**/*", async route => {
     const type = route.request().resourceType();
 
@@ -299,6 +343,8 @@ async function openBrowser() {
       await route.continue().catch(() => {});
     }
   });
+
+  // Observe HTTP responses.
 
   page.on("response", response => {
     if (!isSiteUrl(response.url())) return;
@@ -329,6 +375,8 @@ async function openBrowser() {
     }
   });
 
+  // Observe legitimate incoming WebSocket traffic.
+
   page.on("websocket", socket => {
     try {
       const wsUrl = new URL(socket.url());
@@ -346,18 +394,57 @@ async function openBrowser() {
     } catch {}
   });
 
+  // Open the chat and record diagnostics.
+
   change("opening_site");
 
-  await page.goto(config.url, {
-    waitUntil: "domcontentloaded",
-    timeout: 60000
-  });
+  let response;
+
+  try {
+    response = await page.goto(config.url, {
+      waitUntil: "domcontentloaded",
+      timeout: 60000
+    });
+  } catch (err) {
+    console.log("[NAVIGATION-ERROR]", err.name);
+    throw err;
+  }
 
   await wait(2500);
+
+  const sessionState = await inspect();
+
+  console.log(
+    "[CONNECTION-DIAGNOSTIC]",
+    JSON.stringify({
+      httpStatus: response
+        ? response.status()
+        : null,
+
+      cloudflareChallenge: challengePage,
+
+      siteRestriction: siteRestriction,
+
+      pageTitle:
+        (await page.title()).slice(0, 120),
+
+      sameOrigin: isSiteUrl(page.url()),
+
+      browserConnected: browser.isConnected(),
+
+      sessionState: sessionState
+    })
+  );
 }
 
+// ========================================
+// Automatic login
+// ========================================
+
 async function login() {
-  if (loginAttempts >= config.maxLoginAttempts) {
+  if (
+    loginAttempts >= config.maxLoginAttempts
+  ) {
     return "paused_login_attempt_limit";
   }
 
@@ -369,7 +456,9 @@ async function login() {
         /دخول بعضوية|تسجيل الدخول بعضوية/i
       ).first();
 
-  if (await member.isVisible().catch(() => false)) {
+  if (
+    await member.isVisible().catch(() => false)
+  ) {
     await member.click();
     await wait(800);
   }
@@ -379,7 +468,9 @@ async function login() {
     'input[type="password"]:visible'
   ).first();
 
-  if (!await pass.isVisible().catch(() => false)) {
+  if (
+    !await pass.isVisible().catch(() => false)
+  ) {
     return "login_form_not_found";
   }
 
@@ -419,6 +510,8 @@ async function login() {
   ) {
     return "login_form_not_found";
   }
+
+  // Never enter credentials on another website.
 
   if (!isSiteUrl(page.url())) {
     return "unexpected_page";
@@ -473,6 +566,10 @@ async function login() {
   return "login_not_confirmed";
 }
 
+// ========================================
+// Join the selected room
+// ========================================
+
 async function joinRoom() {
   change("joining_room");
 
@@ -506,6 +603,10 @@ async function joinRoom() {
 
   return "room_not_confirmed";
 }
+
+// ========================================
+// Main keepalive loop
+// ========================================
 
 async function startBot() {
   if (
@@ -554,14 +655,17 @@ async function startBot() {
 
           const networkFresh =
             lastNetworkAt > 0 &&
-            now - lastNetworkAt < config.staleMs;
+            now - lastNetworkAt <
+              config.staleMs;
 
           if (networkFresh) {
             change("watching");
 
             liveRoom = true;
 
-            joinedAt ||= new Date().toISOString();
+            joinedAt ||=
+              new Date().toISOString();
+
             lastSeenInRoomAt =
               new Date().toISOString();
 
@@ -597,6 +701,9 @@ async function startBot() {
 
     if (stopping) break;
 
+    // Stop when security verification, restrictions,
+    // or unknown login interfaces require manual review.
+
     if (
       outcome?.startsWith("paused_") ||
       outcome === "unexpected_page" ||
@@ -622,8 +729,11 @@ async function startBot() {
         "paused_login_attempt_limit",
         "login_not_confirmed"
       );
+
       break;
     }
+
+    // Retry only technical interruptions.
 
     change(
       "retry_wait",
@@ -638,6 +748,10 @@ async function startBot() {
     await wait(delay);
   }
 }
+
+// ========================================
+// Start HTTP monitoring service
+// ========================================
 
 const server = app.listen(
   config.port,
@@ -654,10 +768,15 @@ const server = app.listen(
   }
 );
 
+// ========================================
+// Graceful shutdown
+// ========================================
+
 async function shutdown() {
   if (stopping) return;
 
   stopping = true;
+
   change("stopping");
 
   await cleanup();
